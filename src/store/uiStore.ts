@@ -24,6 +24,8 @@ interface UiState {
   selectedHistoryRunId: string | null;
   selectedUiTargetId: string | null;
   explorerTargetProperty: string | null;
+  explorerRequest: { selector: string; application: string } | null;
+  explorerExpanded: boolean;
   uiTargetDraft: UiTargetDraft | null;
 
   setActivitySearchQuery: (query: string) => void;
@@ -49,6 +51,8 @@ export const useUiStore = create<UiState>((set) => ({
   selectedHistoryRunId: null,
   selectedUiTargetId: null,
   explorerTargetProperty: null,
+  explorerRequest: null,
+  explorerExpanded: false,
   uiTargetDraft: null,
 
   setActivitySearchQuery: (query) => set({ activitySearchQuery: query }),

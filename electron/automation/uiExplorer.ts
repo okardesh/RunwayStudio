@@ -1,4 +1,4 @@
-import { ps, buildFinder } from './desktop';
+import { ps, buildFinder, psStringLiteral } from './desktop';
 import { PICKER_NATIVE_CSHARP } from './pickerNativeScript';
 import { accessibleSelector, type ExplorerSnapshot } from '../../src/shared/uiExplorer';
 
@@ -6,7 +6,7 @@ export async function inspectUi(windowTitle: string, provider: 'msaa' | 'uia' = 
   if (process.platform !== 'win32') throw Error('UI Explorer currently supports Windows applications.');
   if (typeof windowTitle !== 'string' || !windowTitle || windowTitle.length > 500) throw Error('Choose an application window.');
   if (!['msaa', 'uia'].includes(provider)) throw Error('Unknown accessibility provider.');
-  const title = "'" + windowTitle.replace(/'/g, "''") + "'";
+  const title = psStringLiteral(windowTitle);
   const script = `
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes

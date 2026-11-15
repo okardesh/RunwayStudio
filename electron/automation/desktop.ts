@@ -20,6 +20,12 @@ type Result = { success: true; log: string; outputs?: Record<string, unknown> }
 
 // ── PowerShell runner ──────────────────────────────────────────────────────────
 
+// PowerShell treats curly apostrophes as quote delimiters too. Keep user text
+// out of script syntax entirely, preserving Unicode and literal punctuation.
+export function psStringLiteral(value: string): string {
+  return `([System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('${Buffer.from(value, 'utf8').toString('base64')}')))`;
+}
+
 // Runs via a temp .ps1 file rather than -Command '<escaped>' — inline command-line
 // quoting breaks as soon as a script contains a here-string (@"…"@), which several
 // UIAutomation snippets below do.
@@ -97,7 +103,7 @@ function valueLiteral(prop: string, val: string): string {
   if (prop === 'controlType' && !/^[A-Za-z][A-Za-z0-9]*$/.test(val)) throw Error('Invalid control type');
   return prop === 'controlType'
     ? `[System.Windows.Automation.ControlType]::${val}`
-    : `'${val.replace(/'/g, "''")}'`;
+    : psStringLiteral(val);
 }
 
 export function buildFinder(selector: string): string {
@@ -109,7 +115,7 @@ export function buildFinder(selector: string): string {
     if (typeof target.name !== 'string' || !target.name || typeof target.controlType !== 'string') throw new Error('Invalid accessible selector');
     const match = target.nameMatch ?? 'IgnoreUnreadCount';
     if (!['Exact', 'IgnoreUnreadCount'].includes(match)) throw new Error('Invalid accessible name match mode');
-    const literal = (value: string) => "'" + value.replace(/'/g, "''") + "'";
+    const literal = psStringLiteral;
     return UIA_INIT + `
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -126,7 +132,7 @@ $el = [PickerNative]::FindControl([IntPtr]$wnd.Current.NativeWindowHandle, ${lit
 
   let script = UIA_INIT;
   script += `
-$wndCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, '${window.replace(/'/g, "''")}')
+$wndCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, ${psStringLiteral(window)})
 $windows = $root.FindAll([System.Windows.Automation.TreeScope]::Children, $wndCond)
 if ($windows.Count -ne 1) { throw 'Target window must match exactly one open application.' }
 $wnd = $windows[0]

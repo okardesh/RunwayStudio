@@ -4,7 +4,7 @@ app.setPath('userData',path.join(__dirname,'native-profile'));
 app.whenReady().then(async()=>{
  let win;
  try {
-  const title='Runway Explorer Fixture '+process.pid;
+  const title='Runway Explorer Fixture v2’yi '+process.pid;
   win=new BrowserWindow({width:800,height:600,title});win.setMenu(null);
   await win.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(`<title>${title}</title><style>body{font:24px sans-serif;padding:40px}button,input,div{display:block;margin:14px 0;padding:10px}</style><button id="contact" aria-label="Esra 1 unread message" onclick="window.clicks=(window.clicks||0)+1;this.setAttribute('aria-label','Esra');document.getElementById('result').textContent='Esra'">Open contact</button><div id="result">Waiting</div><label>Password<input type="password" aria-label="Password" value="PROTECTED-FIXTURE-VALUE"></label>`));
   win.show();win.focus();await new Promise(resolve=>setTimeout(resolve,500));
@@ -24,6 +24,19 @@ app.whenReady().then(async()=>{
   const before=await win.webContents.executeJavaScript('window.clicks');
   const ambiguous=await e.runDesktopActivity('click',{selector:selector('Esra')});assert.equal(ambiguous.success,false);assert.match(ambiguous.log,/ambiguous/i);assert.equal(await win.webContents.executeJavaScript('window.clicks'),before);
   assert.ok((await e.validateUiSelector(selector('Esra','Button','Exact'))).ok);
+  // Unicode quote characters must stay data in generated PowerShell, including
+  // window titles, MSAA names and UIA property values.
+  const quotedName = `Yerel v2’yi GitHub ile eşitle ‘test’ "double" 'straight' $literal`;
+  await win.webContents.executeJavaScript('document.getElementById("contact").setAttribute("aria-label",'+JSON.stringify(quotedName)+')');
+  assert.ok((await e.validateUiSelector(selector(quotedName,'Button','Exact'))).ok);
+  const uiaScript=e.buildFinder('window:'+title+' > controlType:Button,name:'+quotedName);
+  await e.ps(`$tokens=$null;$parseErrors=$null
+$null=[System.Management.Automation.Language.Parser]::ParseInput(${e.psStringLiteral(uiaScript)},[ref]$tokens,[ref]$parseErrors)
+if($parseErrors.Count){throw ($parseErrors|Out-String)}`);
+  assert.equal(await e.ps('Write-Output '+e.psStringLiteral(quotedName)),quotedName);
+  const quotedRead=await e.runDesktopActivity('get-text',{selector:selector(quotedName,'Button','Exact'),output:'quoted'});
+  assert.equal(quotedRead.success,true,quotedRead.log);assert.equal(quotedRead.outputs.quoted,quotedName);
+  console.log('PASS Unicode/straight quotes, dollar signs and Turkish text in MSAA/UIA selectors and window titles');
   const wrong=await e.runDesktopActivity('get-text',{selector:selector('Esra','Hyperlink')});assert.equal(wrong.success,false);
   const unrelated=await e.runDesktopActivity('get-text',{selector:selector('Esra 12 meetings')});assert.equal(unrelated.success,false);
   const uia=await e.inspectUi(title,'uia');assert.ok(uia.nodes.length);assert.ok(!JSON.stringify(uia).includes('PROTECTED-FIXTURE-VALUE'));
