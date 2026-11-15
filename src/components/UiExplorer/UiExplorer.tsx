@@ -16,6 +16,7 @@ export function UiExplorer() {
   const [expanded, setExpanded] = useState<Set<string>>(new Set()), [query, setQuery] = useState('');
   const [selector, setSelector] = useState(''), [mode, setMode] = useState<AccessibleNameMatch>('IgnoreUnreadCount');
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [error, setError] = useState('');
+  const [loadingPhase, setLoadingPhase] = useState<'windows' | 'tree' | null>(null);
   const generation = useRef(0);
   const { nodes, selectedNodeId, updateNodeProperties } = useWorkflowStore();
   const workflowNode = nodes.find(n => n.id === selectedNodeId);
@@ -31,16 +32,16 @@ export function UiExplorer() {
   const targetProperty = useUiStore(s => s.explorerTargetProperty) ?? 'selector';
   const canApply = !!workflowNode && Object.prototype.hasOwnProperty.call(workflowNode.data.properties, targetProperty) && !workflowNode.data.targetBindings?.[targetProperty];
   const bridge = () => (window as any).electronAPI;
-  const reset = () => { generation.current++; setSnapshot(null); setSelected(''); setSelector(''); setMessage(''); setError(''); setBusy(false); };
+  const reset = () => { generation.current++; setSnapshot(null); setSelected(''); setSelector(''); setMessage(''); setError(''); setBusy(false); setLoadingPhase(null); };
   const refreshWindows = async () => {
-    reset(); const id = generation.current; setBusy(true);
+    reset(); const id = generation.current; setBusy(true); setLoadingPhase('windows');
     try { if (!bridge()?.getOpenWindows) throw Error('UI Explorer requires the Windows desktop build.'); const result = await bridge().getOpenWindows(); if (id === generation.current) { setWindows(result); setTitle(current => result.some((w: any) => w.name === current) ? current : result[0]?.name ?? ''); } }
     catch (reason) { if (id === generation.current) setError(reason instanceof Error ? reason.message : 'Windows could not be listed.'); }
-    finally { if (id === generation.current) setBusy(false); }
+    finally { if (id === generation.current) { setBusy(false); setLoadingPhase(null); } }
   };
   useEffect(() => {
     if (!request) { void refreshWindows(); return () => { generation.current++; }; }
-    reset(); setQuery(''); const id = generation.current; setBusy(true);
+    reset(); setQuery(''); const id = generation.current; setBusy(true); setLoadingPhase('windows');
     const context = explorerSelectorContext(request.selector, request.application);
     setTitle(context.title); setProvider(context.provider); setSelector(request.selector);
     void (async () => {
@@ -50,6 +51,7 @@ export function UiExplorer() {
         if (id !== generation.current) return;
         setWindows(result);
         if (!context.title || !result.some((w: { name: string }) => w.name === context.title)) throw Error('The selector’s application is not open. Open it, then click Inspect.');
+        setLoadingPhase('tree');
         const loaded: ExplorerSnapshot = await bridge().inspectUi(context.title, context.provider);
         if (id !== generation.current) return;
         setSnapshot(loaded);
@@ -66,15 +68,15 @@ export function UiExplorer() {
         } else setError(matches.length ? 'Multiple elements match this selector. Select the intended target in the hierarchy.' : 'The selector target was not found in this snapshot. Its original selector is preserved; refresh or choose a target in the hierarchy.');
         setExpanded(open);
       } catch (reason) { if (id === generation.current) setError(reason instanceof Error ? reason.message : 'Could not open the selector.'); }
-      finally { if (id === generation.current) setBusy(false); }
+      finally { if (id === generation.current) { setBusy(false); setLoadingPhase(null); } }
     })();
     return () => { generation.current++; };
   }, [request]);
   const inspect = async () => {
-    reset(); const id = generation.current; setBusy(true);
+    reset(); const id = generation.current; setBusy(true); setLoadingPhase('tree');
     try { const result: ExplorerSnapshot = await bridge().inspectUi(title, provider); if (id !== generation.current) return; setSnapshot(result); setExpanded(new Set(result.nodes.filter(n => n.parentId === null).map(n => n.id))); }
     catch (reason) { if (id === generation.current) setError(reason instanceof Error ? reason.message : 'Inspection failed. Refresh after the application changes.'); }
-    finally { if (id === generation.current) setBusy(false); }
+    finally { if (id === generation.current) { setBusy(false); setLoadingPhase(null); } }
   };
   useEffect(() => {
     if (!selected) return;
@@ -104,6 +106,8 @@ export function UiExplorer() {
     while (current && !allowed.has(current.node.id)) { allowed.add(current.node.id); current = current.parentId === null ? undefined : byId.get(current.parentId); }
   }
   const content = <section className="ui-explorer" aria-label="UI Explorer">
+    {loadingPhase && <div className="uxe-loading-overlay" role="status" aria-live="polite"><div className="uxe-loading-card"><span className="uxe-loading-spinner" aria-hidden="true" /><strong>Loading UI tree…</strong><span>{loadingPhase === 'windows' ? 'Finding open application windows…' : `Inspecting ${title || 'the application'} and locating the selector target…`}</span><small>This may take a few seconds.</small></div></div>}
+    <div className="uxe-content" aria-busy={!!loadingPhase} {...(loadingPhase ? { inert: '' } : {})}>
     {editorOpen && <SelectorEditor value={selector} application={title} onClose={() => setEditorOpen(false)} onSave={value => { generation.current++; setBusy(false); setSelector(value); setMessage('Selector updated. Validate before applying.'); setError(''); }} onExplore={value => useUiStore.setState({ activeBottomPanelTab: 'explorer', explorerExpanded: true, explorerRequest: { selector: value, application: title } })} />}
     <header><strong>UI Explorer</strong><select aria-label="Explorer application" value={title} disabled={busy} onChange={e => { reset(); setTitle(e.target.value); }}><option value="">Select application</option>{windows.map(w => <option key={w.id} value={w.name}>{w.name}</option>)}</select><select aria-label="Accessibility provider" value={provider} disabled={busy} onChange={e => { reset(); setProvider(e.target.value as 'msaa' | 'uia'); }}><option value="msaa">MSAA · Chromium / legacy</option><option value="uia">UI Automation · Windows</option></select><button disabled={busy} onClick={() => void refreshWindows()}>Refresh windows</button><button disabled={busy || !title} onClick={() => void inspect()}>{busy ? 'Working…' : 'Inspect'}</button></header>
     {error && <div role="alert" className="uxe-message">{error}</div>}{message && <div role="status" className="uxe-message">{message}</div>}
@@ -128,6 +132,7 @@ export function UiExplorer() {
         <label>Selector<textarea aria-label="Explorer selector" rows={3} value={selector} onChange={e => { generation.current++; setBusy(false); setSelector(e.target.value); setMessage(''); }} /></label><div className="uxe-actions"><button disabled={busy || !selector} onClick={() => setEditorOpen(true)}>Edit selector</button><button disabled={busy || !selector} onClick={() => void validate()}>Validate</button><button disabled={busy || !selector} onClick={() => void validate(true)}>Highlight</button><button disabled={!selector} onClick={() => void copyText(selector).then(ok => setMessage(ok ? 'Selector copied.' : 'Copy failed.'))}>Copy selector</button><button disabled={!selector || !canApply || busy} onClick={() => { updateNodeProperties(workflowNode!.id, { ...workflowNode!.data.properties, [targetProperty]: selector }); setMessage('Applied to ' + workflowNode!.data.label + '. Save the workflow when ready.'); }}>Use in selected activity</button><button disabled={!selector} onClick={() => useUiStore.setState({ activeBottomPanelTab: 'targets', selectedUiTargetId: null, uiTargetDraft: { nodeId: canApply ? workflowNode!.id : '', property: targetProperty, selector, targetType: 'desktop', application: title, name: chosen?.name || chosen?.controlType || workflowNode?.data.label || 'UI target' } })}>Save to UI Target Library</button></div><small>Validate before applying. Matching requires a unique element and the same control type. Inspection is read-only; applying updates only the open workflow.</small></>}
       </> : <p>Select an element in the hierarchy to inspect its attributes and selector.</p>}
     </div></div>
+    </div>
   </section>;
   return expandedWindow ? createPortal(<div className="uxe-window-overlay"><div className="uxe-window" role="dialog" aria-modal="true" aria-label="UI Explorer" tabIndex={-1} ref={explorerDialog} onKeyDown={event => {
     if (event.key === 'Escape' && !editorOpen) { event.stopPropagation(); useUiStore.setState({ explorerExpanded: false }); }

@@ -1,5 +1,12 @@
 .app .bottom-panel.bottom-panel--explorer { height:clamp(370px,52vh,600px); }
-.ui-explorer { display:flex;flex-direction:column;height:100%;min-height:0;color:var(--studio-text);font-size:12px; }
+.ui-explorer { position:relative;display:flex;flex-direction:column;height:100%;min-height:0;color:var(--studio-text);font-size:12px; }
+.uxe-content { display:flex;flex-direction:column;flex:1;min-height:0; }
+.uxe-loading-overlay { position:absolute;inset:0;z-index:10;display:flex;align-items:center;justify-content:center;padding:20px;background:var(--studio-panel);cursor:progress; }
+.uxe-loading-card { display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;max-width:420px;color:var(--studio-muted); }
+.uxe-loading-card strong { font-size:15px;color:var(--studio-text); }.uxe-loading-card small { color:var(--studio-subtle); }
+.uxe-loading-spinner { width:32px;height:32px;border:3px solid var(--studio-border);border-top-color:var(--studio-blue);border-radius:50%;animation:uxe-spin .8s linear infinite; }
+@keyframes uxe-spin { to { transform:rotate(360deg); } }
+@media(prefers-reduced-motion:reduce){.uxe-loading-spinner{animation:none;}}
 .ui-explorer header { display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 14px;border-bottom:1px solid var(--studio-border); }
 .ui-explorer header select { max-width:260px; }
 .ui-explorer button,.ui-explorer input,.ui-explorer select,.ui-explorer textarea { color:inherit;background:var(--studio-panel);border:1px solid var(--studio-border);border-radius:5px;padding:6px 8px;font:inherit; }
