@@ -1,0 +1,137 @@
+{
+  "nodes": [
+    {
+      "id": "google-browser",
+      "type": "activityNode",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "activityId": "use-app-browser",
+        "label": "Google - Dolar Kuru",
+        "icon": "🌐",
+        "color": "#C75000",
+        "properties": {
+          "displayName": "Google - Dolar Kuru",
+          "url": "https://www.google.com/",
+          "browser": "Chrome",
+          "inputMode": "ChromiumAPI",
+          "targetType": "browser",
+          "open": "Always",
+          "close": "Never",
+          "timeout": 30000
+        },
+        "isContainer": true,
+        "childIds": [
+          "google-search",
+          "google-consent",
+          "read-rate",
+          "log-rate"
+        ]
+      }
+    },
+    {
+      "id": "google-search",
+      "type": "activityNode",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "activityId": "navigate-to",
+        "label": "Google'da 1 USD kac TL ara",
+        "icon": "→",
+        "color": "#0277BD",
+        "parentId": "google-browser",
+        "properties": {
+          "displayName": "Google'da 1 USD kac TL ara",
+          "url": "https://www.google.com/search?q=1+USD+to+TRY&hl=en&gl=tr",
+          "waitUntil": "domcontentloaded"
+        }
+      }
+    },
+    {
+      "id": "google-consent",
+      "type": "activityNode",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "activityId": "execute-javascript",
+        "label": "Varsa Google cerez penceresini kapat",
+        "icon": "⚡",
+        "color": "#0277BD",
+        "parentId": "google-browser",
+        "properties": {
+          "displayName": "Varsa Google cerez penceresini kapat",
+          "script": "const button = document.querySelector('#W0wltc'); if (button) button.click(); return Boolean(button);",
+          "output": "cerezPenceresiVardi"
+        }
+      }
+    },
+    {
+      "id": "read-rate",
+      "type": "activityNode",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "activityId": "get-text",
+        "label": "Dolar kurunu oku",
+        "icon": "📖",
+        "color": "#00838F",
+        "parentId": "google-browser",
+        "properties": {
+          "displayName": "Dolar kurunu oku",
+          "selector": "span.DFlfde.SwHCTb",
+          "output": "dolarKuru",
+          "trim": true,
+          "timeout": 30000
+        }
+      }
+    },
+    {
+      "id": "log-rate",
+      "type": "activityNode",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "data": {
+        "activityId": "log-message",
+        "label": "Dolar kurunu Log'a yaz",
+        "icon": "📋",
+        "color": "#4A90D9",
+        "parentId": "google-browser",
+        "properties": {
+          "displayName": "Dolar kurunu Log'a yaz",
+          "message": "Google dolar kuru: 1 USD = {{dolarKuru}} TRY",
+          "level": "Info"
+        }
+      }
+    }
+  ],
+  "edges": [],
+  "variables": [
+    {
+      "id": "var-rate",
+      "name": "dolarKuru",
+      "type": "String",
+      "defaultValue": "",
+      "scope": "Main"
+    },
+    {
+      "id": "var-consent",
+      "name": "cerezPenceresiVardi",
+      "type": "Boolean",
+      "defaultValue": false,
+      "scope": "Main"
+    }
+  ],
+  "arguments": [],
+  "projectName": "Google Dolar Kuru",
+  "uiTargets": []
+}
