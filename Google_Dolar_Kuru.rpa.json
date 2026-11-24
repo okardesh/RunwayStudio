@@ -1,115 +1,72 @@
 {
+  "projectName": "TCMB Dolar Kuru",
   "nodes": [
     {
-      "id": "google-browser",
+      "id": "tcmb-browser",
       "type": "activityNode",
       "position": {
-        "x": 0,
-        "y": 0
+        "y": 0,
+        "x": 0
       },
       "data": {
         "activityId": "use-app-browser",
-        "label": "Google - Dolar Kuru",
+        "label": "TCMB gunluk kur verisini ac",
         "icon": "🌐",
         "color": "#C75000",
         "properties": {
-          "displayName": "Google - Dolar Kuru",
-          "url": "https://www.google.com/",
-          "browser": "Chrome",
-          "inputMode": "ChromiumAPI",
-          "targetType": "browser",
-          "open": "Always",
           "close": "Never",
-          "timeout": 30000
+          "browser": "Chrome",
+          "timeout": 30000,
+          "url": "https://www.tcmb.gov.tr/kurlar/today.xml",
+          "targetType": "browser",
+          "displayName": "TCMB gunluk kur verisini ac",
+          "inputMode": "ChromiumAPI",
+          "open": "Always"
         },
         "isContainer": true,
         "childIds": [
-          "google-search",
-          "google-consent",
-          "read-rate",
-          "log-rate"
+          "tcmb-read-usd",
+          "tcmb-log-usd"
         ]
       }
     },
     {
-      "id": "google-search",
+      "id": "tcmb-read-usd",
       "type": "activityNode",
       "position": {
-        "x": 0,
-        "y": 0
-      },
-      "data": {
-        "activityId": "navigate-to",
-        "label": "Google'da 1 USD kac TL ara",
-        "icon": "→",
-        "color": "#0277BD",
-        "parentId": "google-browser",
-        "properties": {
-          "displayName": "Google'da 1 USD kac TL ara",
-          "url": "https://www.google.com/search?q=1+USD+to+TRY&hl=en&gl=tr",
-          "waitUntil": "domcontentloaded"
-        }
-      }
-    },
-    {
-      "id": "google-consent",
-      "type": "activityNode",
-      "position": {
-        "x": 0,
-        "y": 0
+        "y": 0,
+        "x": 0
       },
       "data": {
         "activityId": "execute-javascript",
-        "label": "Varsa Google cerez penceresini kapat",
+        "label": "TCMB XML icinden USD kurunu oku ve dogrula",
         "icon": "⚡",
         "color": "#0277BD",
-        "parentId": "google-browser",
+        "parentId": "tcmb-browser",
         "properties": {
-          "displayName": "Varsa Google cerez penceresini kapat",
-          "script": "const button = document.querySelector('#W0wltc'); if (button) button.click(); return Boolean(button);",
-          "output": "cerezPenceresiVardi"
-        }
-      }
-    },
-    {
-      "id": "read-rate",
-      "type": "activityNode",
-      "position": {
-        "x": 0,
-        "y": 0
-      },
-      "data": {
-        "activityId": "get-text",
-        "label": "Dolar kurunu oku",
-        "icon": "📖",
-        "color": "#00838F",
-        "parentId": "google-browser",
-        "properties": {
-          "displayName": "Dolar kurunu oku",
-          "selector": "span.DFlfde.SwHCTb",
           "output": "dolarKuru",
-          "trim": true,
-          "timeout": 30000
+          "displayName": "TCMB XML icinden USD kurunu oku ve dogrula",
+          "script": "return (async () => {\n  const url = 'https://www.tcmb.gov.tr/kurlar/today.xml';\n  const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(30000) });\n  if (!response.ok) throw new Error('TCMB HTTP ' + response.status);\n  const xml = new DOMParser().parseFromString(await response.text(), 'application/xml');\n  if (xml.querySelector('parsererror')) throw new Error('TCMB XML could not be parsed.');\n  const root = xml.querySelector('Tarih_Date');\n  const usd = xml.querySelector('Currency[Kod=\"USD\"]');\n  const date = root?.getAttribute('Tarih');\n  const unit = usd?.querySelector('Unit')?.textContent?.trim();\n  const buying = usd?.querySelector('ForexBuying')?.textContent?.trim();\n  const selling = usd?.querySelector('ForexSelling')?.textContent?.trim();\n  if (!date || !/^\\d{2}\\.\\d{2}\\.\\d{4}$/.test(date) || unit !== '1' || !buying || !selling || !Number.isFinite(Number(buying)) || !Number.isFinite(Number(selling)) || Number(buying) <= 0 || Number(selling) <= 0) throw new Error('TCMB USD date, unit or exchange rates are missing or invalid.');\n  return 'TCMB | Kur tarihi: ' + date + ' | 1 USD doviz alis: ' + buying + ' TL | 1 USD doviz satis: ' + selling + ' TL | Kaynak: ' + url;\n})();"
         }
       }
     },
     {
-      "id": "log-rate",
+      "id": "tcmb-log-usd",
       "type": "activityNode",
       "position": {
-        "x": 0,
-        "y": 0
+        "y": 0,
+        "x": 0
       },
       "data": {
         "activityId": "log-message",
-        "label": "Dolar kurunu Log'a yaz",
+        "label": "TCMB dolar kurunu Loga yaz",
         "icon": "📋",
         "color": "#4A90D9",
-        "parentId": "google-browser",
+        "parentId": "tcmb-browser",
         "properties": {
-          "displayName": "Dolar kurunu Log'a yaz",
-          "message": "Google dolar kuru: 1 USD = {{dolarKuru}} TRY",
-          "level": "Info"
+          "level": "Info",
+          "message": "{{dolarKuru}}",
+          "displayName": "TCMB dolar kurunu Loga yaz"
         }
       }
     }
@@ -117,21 +74,13 @@
   "edges": [],
   "variables": [
     {
-      "id": "var-rate",
-      "name": "dolarKuru",
-      "type": "String",
       "defaultValue": "",
-      "scope": "Main"
-    },
-    {
-      "id": "var-consent",
-      "name": "cerezPenceresiVardi",
-      "type": "Boolean",
-      "defaultValue": false,
-      "scope": "Main"
+      "type": "String",
+      "name": "dolarKuru",
+      "scope": "Main",
+      "id": "var-rate"
     }
   ],
   "arguments": [],
-  "projectName": "Google Dolar Kuru",
   "uiTargets": []
 }
