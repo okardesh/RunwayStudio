@@ -1,6 +1,8 @@
 {
   "name": "rpa-studio",
   "version": "0.1.0",
+  "description": "Runway Studio workflow designer",
+  "author": "Runway",
   "type": "module",
   "main": "dist-electron/main.js",
   "scripts": {
@@ -8,13 +10,14 @@
     "dev:electron": "vite",
     "build": "tsc && vite build",
     "test:recorder": "node tests/recorder/launch.cjs",
+    "test:robot-heartbeat": "node tests/robot-heartbeat/launch.cjs",
     "generate:icon": "node build/generate-icon.mjs",
     "preview": "vite preview",
-    "package": "npm run build && electron-builder",
+    "package": "npm run generate:icon && npm run build && electron-builder",
     "package:win": "node scripts/build-unified-installer.mjs",
     "package:win:x64": "node scripts/build-unified-installer.mjs x64",
     "package:win:arm64": "node scripts/build-unified-installer.mjs arm64",
-    "package:win:studio": "npm run build && electron-builder --win --arm64",
+    "package:win:studio": "npm run generate:icon && npm run build && electron-builder --win --arm64",
     "package:win:robot": "npm.cmd --prefix Robot run package:win",
     "test:recorder:session": "node tests/recorder/launch.cjs --session"
   },
@@ -51,6 +54,7 @@
       "dist-electron/**/*"
     ],
     "extraResources": [
+      { "from": "build/icon.ico", "to": "assets/icon.ico" },
       {
         "from": "public/logo.png",
         "to": "assets/logo.png"
@@ -63,6 +67,7 @@
       "output": "release"
     },
     "win": {
+      "signAndEditExecutable": true,
       "icon": "build/icon.ico",
       "target": [
         {

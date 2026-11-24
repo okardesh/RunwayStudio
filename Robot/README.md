@@ -18,6 +18,10 @@ Robot opens a connection window until Runway validates the Robot license and ret
 
 During registration and heartbeat, Robot sends its actual Windows hostname as both `hostname` and `deviceName`, plus its reachable `listenerUrl` (for example, `http://192.168.1.24:5050`). Runway should dispatch to this registered listener URL, never to an endpoint in the workflow definition.
 
+Robot renews its registration automatically at one third of the server's `leaseSeconds`, at most 60 seconds apart (300-second lease when omitted). Requests have a bounded timeout and never overlap. A failed renewal marks Robot disconnected, rejects new job submissions and retries automatically; existing job status and completion reporting remain available. A successful renewal restores the connection and accepts any newly issued API key. Changing servers or quitting cancels the old renewal loop. `/health` exposes the last/next heartbeat and lease expiry timestamps without credentials.
+
+Run `npm.cmd run test:robot-heartbeat` from the workspace root to exercise the production Robot listener against short-lived local license servers, including timeout/recovery, denial, credential rotation, server switching and shutdown.
+
 ## Runway trigger contract
 
 Runway invokes Robot with an authenticated request:
@@ -91,3 +95,5 @@ npm run package:win
 ```
 
 The build produces `release/Runway Installer for Windows (x64).exe` and `release/Runway Installer for Windows (arm64).exe`. Each installer has a component selection page for Studio, Robot, or both applications. Windows 32-bit is not supported because the automation Canvas dependency does not provide a 32-bit native binding.
+
+All packaging scripts generate `build/icon.ico` from the shared `public/logo.png`. Both applications use that Runway icon for their Windows executable, window and installer, and set their own Windows application identity. Keep `win.signAndEditExecutable` enabled: disabling resource editing leaves Electron's default executable icon and product metadata, even when the window icon is correct.

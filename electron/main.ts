@@ -43,8 +43,8 @@ function writeCredentials(credentials: StoredCredentials) {
 }
 function logoPath() {
   return app.isPackaged
-    ? path.join(process.resourcesPath, 'assets', 'logo.png')
-    : path.join(APP_ROOT, 'public', 'logo.png')
+    ? path.join(process.resourcesPath, 'assets', process.platform === 'win32' ? 'icon.ico' : 'logo.png')
+    : path.join(APP_ROOT, process.platform === 'win32' ? 'build/icon.ico' : 'public/logo.png')
 }
 
 function createWindow() {
@@ -92,6 +92,7 @@ app.on('activate', () => {
 })
 
 app.whenReady().then(() => {
+  if (process.platform === 'win32') app.setAppUserModelId('com.rpa.studio');
   ipcMain.handle('studio:copy-text', (_event, text: unknown) => {
     if (typeof text !== 'string' || text.length > 4_000_000) return false;
     clipboard.writeText(text);

@@ -1,6 +1,8 @@
 {
   "name": "runway-robot",
   "version": "0.1.0",
+  "description": "Runway Robot workflow runner",
+  "author": "Runway",
   "private": true,
   "type": "module",
   "main": "dist-electron/main.js",
@@ -9,8 +11,8 @@
     "build": "tsc -p tsconfig.json && vite build",
     "generate:icon": "node ../build/generate-icon.mjs",
     "start": "electron .",
-    "package": "npm run build && electron-builder",
-    "package:win": "npm run build && electron-builder --win nsis --arm64"
+    "package": "npm run generate:icon && npm run build && electron-builder",
+    "package:win": "npm run generate:icon && npm run build && electron-builder --win nsis --arm64"
   },
   "dependencies": {
     "@napi-rs/canvas": "^1.0.5",
@@ -35,6 +37,7 @@
       "dist-electron/**/*"
     ],
     "extraResources": [
+      { "from": "../build/icon.ico", "to": "assets/icon.ico" },
       {
         "from": "../public/logo.png",
         "to": "assets/logo.png"
@@ -48,6 +51,7 @@
       "buildResources": "../build"
     },
     "win": {
+      "signAndEditExecutable": true,
       "icon": "icon.ico",
       "target": [
         {
