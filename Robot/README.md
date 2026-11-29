@@ -78,8 +78,10 @@ job, result callback and reconnect without rotating a key or consuming another
 seat. Without `RUNWAY_SERVER_REPO`, pytest reports an explicit skip.
 
 CI tests Studio/Robot builds and client behavior on Linux and Windows, including
-a real Electron/Windows credential-encryption smoke test. A separate integration
-job pins Runway PR #31's reviewed commit. The lint ratchet covers the new pairing
+a real Electron/Windows credential-encryption smoke test. The integration job
+runs in Maestro PR #31 and pins this public Studio companion: Studio CI cannot
+read the private Maestro repository with its default token, and no additional
+credentials are needed in the opposite direction. The lint ratchet covers the new pairing
 modules, entry button, UI script and tests at a zero-problem baseline; it does not
 claim to lint the rest of this repository. The actual Windows installer and
 interactive automation still need a live-machine acceptance pass.

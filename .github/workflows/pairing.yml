@@ -30,29 +30,3 @@ jobs:
       - name: Windows OS credential encryption smoke
         if: runner.os == 'Windows'
         run: npx --no-install electron tests/credential-smoke.cjs
-  integration:
-    name: Pairing against Runway PR 31
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      RUNWAY_SERVER_REPO: ${{ github.workspace }}/compat/runway
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: okardesh/Maestro
-          # Reviewed server companion; update explicitly when its contract changes.
-          ref: 178be179abe73d66f2f02cc7a59429067ecf8612
-          path: compat/runway
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: npm ci
-      - run: npm run test:compile
-      - run: python -m pip install -r compat/runway/requirements.txt pytest
-      - run: python3 -m pytest -q
