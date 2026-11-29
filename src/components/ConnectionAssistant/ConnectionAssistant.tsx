@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { connectToRunwayServer, getSavedServerUrl, type RunwayConnection } from '../../engine/runwayConnection';
 import './ConnectionAssistant.css';
+import { RobotPairingButton } from '../RobotPairingButton';
 
 interface ConnectionAssistantProps {
   onConnected: (connection: RunwayConnection) => void;
@@ -60,6 +61,8 @@ export function ConnectionAssistant({ onConnected }: ConnectionAssistantProps) {
         <button className="connection-assistant__connect" type="button" onClick={() => void handleConnect()} disabled={isConnecting || !serverUrl.trim()}>
           {isConnecting ? 'Checking server and license...' : 'Connect and activate Studio'}
         </button>
+
+        <RobotPairingButton serverUrl={serverUrl} disabled={isConnecting} />
 
         <div className="connection-assistant__note">
           <strong>License required</strong>

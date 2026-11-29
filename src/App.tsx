@@ -12,6 +12,7 @@ import { ConnectionAssistant } from './components/ConnectionAssistant/Connection
 import { heartbeatRunwayLicense, releaseRunwayLicense, type RunwayConnection } from './engine/runwayConnection';
 import { PublishWorkflowModal } from './components/PublishWorkflowModal/PublishWorkflowModal';
 import './App.css';
+import { RobotPairingButton } from './components/RobotPairingButton';
 
 type Tab = 'design' | 'debug';
 
@@ -107,6 +108,7 @@ function App() {
           <input className="app-header__search" placeholder="Search" type="text" />
         </div>
         <div className="app-header__right">
+          <RobotPairingButton serverUrl={runwayConnection.serverUrl} />
           <span className="app-header__project">{projectName}</span>
         </div>
       </header>

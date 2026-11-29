@@ -1,9 +1,14 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, safeStorage, Tray } from 'electron';
-import http, { type IncomingMessage, type ServerResponse } from 'node:http';
+import { app, BrowserWindow, ipcMain, Menu, nativeImage, Notification, safeStorage, Tray } from 'electron';
+import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PairingClient, type PairingStatus } from './pairing.js';
+import { encryptedStore } from './credentialStore.js';
+import { jobHandler, type RobotConnection } from './jobListener.js';
+import { callbackRequest, normalizeServerUrl, validateListenerUrl, postJson } from './protocol.js';
+import { randomUUID } from 'node:crypto';
 import { executeActivity } from '../../electron/automation/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -14,21 +19,8 @@ const LISTENER_PORT = Number(process.env.RUNWAY_ROBOT_PORT ?? 5050);
 
 type Settings = { serverUrl?: string; deviceId?: string; registeredServerUrl?: string; registrationProtocol?: string };
 const REGISTRATION_PROTOCOL = 'hostname-listener-path-v1';
-type LicenseResponse = {
-  ok?: boolean;
-  authenticated?: boolean;
-  canUseRobots?: boolean;
-  can_use_robots?: boolean;
-  license?: { canUseRobots?: boolean; can_use_robots?: boolean };
-  apiKey?: string;
-  api_key?: string;
-  accessToken?: string;
-  token?: string;
-  message?: string;
-  error?: string;
-};
 type WorkflowNode = { id: string; data?: { activityId?: string; label?: string; properties?: Record<string, unknown>; childIds?: string[]; parentId?: string } };
-type Trigger = { jobId: string; workflowId?: string; workflow?: { definition?: WorkflowDefinition } | WorkflowDefinition; definition?: WorkflowDefinition; inputs?: Record<string, unknown>; callbackUrl: string };
+type Trigger = { jobId: string; workflowId?: string; workflow?: { definition?: WorkflowDefinition } | WorkflowDefinition; definition?: WorkflowDefinition; inputs?: Record<string, unknown>; callbackUrl: string; callbackApiKey?: string };
 type WorkflowDefinition = { nodes?: WorkflowNode[]; edges?: unknown[]; variables?: Array<{ name: string; defaultValue?: unknown }> };
 type JobLog = { timestamp: string; level: 'info' | 'error'; message: string };
 
@@ -38,7 +30,11 @@ let listener: http.Server | null = null;
 let isQuitting = false;
 let activeJob = false;
 const queue: Trigger[] = [];
-let connection: { serverUrl: string; apiKey: string; deviceName: string } | null = null;
+let connection: RobotConnection | null = null;
+let pairing: PairingClient;
+let tickTimer: ReturnType<typeof setInterval>;
+let heartbeatTimer: ReturnType<typeof setInterval>;
+let connecting = false;
 
 function logoPath() {
   return app.isPackaged
@@ -55,6 +51,7 @@ function hostname() {
   return os.hostname();
 }
 function listenerUrl() {
+  if (process.env.RUNWAY_ROBOT_LISTENER_URL) return validateListenerUrl(process.env.RUNWAY_ROBOT_LISTENER_URL);
   const address = Object.values(os.networkInterfaces())
     .flat()
     .find((network) => network?.family === 'IPv4' && !network.internal)?.address ?? hostname();
@@ -63,7 +60,7 @@ function listenerUrl() {
 function stableDeviceName() {
   const settings = readSettings();
   if (!settings.deviceId) {
-    settings.deviceId = `${os.hostname().replace(/[^a-zA-Z0-9-]/g, '-').toLowerCase()}-${crypto.randomUUID()}`;
+    settings.deviceId = `${os.hostname().replace(/[^a-zA-Z0-9-]/g, '-').toLowerCase().slice(0, 80)}-${randomUUID()}`;
     saveSettings(settings);
   }
   return settings.deviceId;
@@ -74,66 +71,40 @@ function readApiKey(serverUrl: string) {
   if (!encrypted) return null;
   try { return safeStorage.decryptString(Buffer.from(encrypted, 'base64')); } catch { return null; }
 }
-function storeApiKey(serverUrl: string, apiKey: string) {
-  if (!safeStorage.isEncryptionAvailable()) throw new Error('Windows credential encryption is unavailable.');
-  const credentials = readJson<Record<string, string>>(credentialPath(), {});
-  credentials[serverUrl] = safeStorage.encryptString(apiKey).toString('base64');
-  writeJson(credentialPath(), credentials);
-}
-function normalizeUrl(value: string) {
-  const url = new URL(value.trim().replace(/\/+$/, ''));
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('Enter a Runway URL using HTTP or HTTPS.');
-  return url.toString().replace(/\/$/, '');
-}
-function apiKeyFrom(payload: LicenseResponse) { return payload.apiKey ?? payload.api_key ?? payload.accessToken ?? payload.token; }
-function robotAccess(payload: LicenseResponse) {
-  return payload.canUseRobots === true || payload.can_use_robots === true || payload.license?.canUseRobots === true || payload.license?.can_use_robots === true;
-}
-async function licenseRequest(serverUrl: string, action: 'register' | 'heartbeat', machineName: string) {
-  const response = await fetch(`${serverUrl}/api/license/${action}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Tenant-Id': ORGANIZATION_ID },
-    body: JSON.stringify({ organizationId: ORGANIZATION_ID, clientType: CLIENT_TYPE, hostname: machineName, deviceName: machineName, listenerUrl: listenerUrl(), ...(action === 'register' ? { consume: true } : {}) }),
-  });
-  const text = await response.text();
-  let payload: LicenseResponse = {};
-  try { payload = text ? JSON.parse(text) as LicenseResponse : {}; } catch { throw new Error(`Runway ${action} returned an invalid response.`); }
-  if (!response.ok || payload.ok !== true || (action === 'register' && payload.authenticated !== true)) throw new Error(payload.message ?? payload.error ?? `Runway ${action} failed (${response.status}).`);
-  if (!robotAccess(payload)) throw new Error('Runway did not grant Robot license access.');
-  return payload;
+function notifyStatus(status: PairingStatus) {
+  connectionWindow?.webContents.send('robot:pairing-status', status);
+  refreshTray();
+  if (status.state === 'connected') {
+    new Notification({ title: 'Runway Robot connected', body: `Listening for workflow jobs on port ${LISTENER_PORT}.` }).show();
+  }
 }
 async function connectToRunway(value: string) {
-  const serverUrl = normalizeUrl(value);
-  const settings = readSettings();
-  const deviceName = hostname();
-  await startListener();
-  let action: 'register' | 'heartbeat' = settings.registeredServerUrl === serverUrl && settings.registrationProtocol === REGISTRATION_PROTOCOL ? 'heartbeat' : 'register';
-  let payload = await licenseRequest(serverUrl, action, deviceName);
-  if (action === 'heartbeat' && /registration not active/i.test(payload.message ?? payload.error ?? '')) {
-    action = 'register';
-    payload = await licenseRequest(serverUrl, action, deviceName);
-  }
-  const apiKey = apiKeyFrom(payload) ?? readApiKey(serverUrl);
-  if (!apiKey) throw new Error('Runway did not issue a Robot API key.');
-  if (apiKeyFrom(payload)) storeApiKey(serverUrl, apiKey);
-  saveSettings({ ...readSettings(), serverUrl, registeredServerUrl: serverUrl, registrationProtocol: REGISTRATION_PROTOCOL });
-  connection = { serverUrl, apiKey, deviceName };
-  connectionWindow?.hide();
-  refreshTray();
-  new Notification({ title: 'Runway Robot connected', body: `Listening for workflow jobs on port ${LISTENER_PORT}.` }).show();
+  if (connecting) throw new Error('A connection attempt is already in progress.');
+  connecting = true;
+  try {
+    const serverUrl = normalizeServerUrl(value);
+    if (activeJob || queue.length) throw new Error('Wait for queued jobs to finish before reconnecting.');
+    const settings = readSettings();
+    const modern = privateStore().load(serverUrl);
+    // Check that this machine can receive jobs before requesting an approval/seat.
+    await startListener();
+    // Keep existing legacy credentials untouched; new installations always pair.
+    const legacy = !modern && settings.registeredServerUrl === serverUrl && settings.registrationProtocol === REGISTRATION_PROTOCOL ? readApiKey(serverUrl) : null;
+    if (legacy) {
+      if (connection && connection.serverUrl !== serverUrl) throw new Error('Quit Robot before changing servers.');
+      await postJson(serverUrl, '/api/license/register', { organizationId: ORGANIZATION_ID, clientType: CLIENT_TYPE, deviceName: hostname(), listenerUrl: listenerUrl(), consume: true }, legacy);
+      await startListener();
+      connection = { serverUrl, apiKey: legacy, deviceName: hostname(), legacy: true };
+      notifyStatus({ state: 'connected', serverUrl, deviceName: connection.deviceName, listenerUrl: listenerUrl(), message: 'Connected using the existing legacy credential.' });
+      return;
+    }
+    if (connection?.legacy) throw new Error('Quit Robot before changing an existing legacy connection.');
+    await pairing.start(serverUrl);
+    saveSettings({ ...readSettings(), serverUrl });
+  } finally { connecting = false; }
 }
-function readRequest(request: IncomingMessage) {
-  return new Promise<string>((resolve, reject) => {
-    let body = '';
-    request.setEncoding('utf8');
-    request.on('data', (chunk) => { body += chunk; if (body.length > 10 * 1024 * 1024) request.destroy(new Error('Request too large')); });
-    request.on('end', () => resolve(body));
-    request.on('error', reject);
-  });
-}
-function send(response: ServerResponse, status: number, body: unknown) {
-  response.writeHead(status, { 'Content-Type': 'application/json' });
-  response.end(JSON.stringify(body));
+function privateStore() {
+  return encryptedStore(path.join(app.getPath('userData'), 'robot-pairing-credentials.json'), safeStorage);
 }
 function log(logs: JobLog[], level: JobLog['level'], message: string) { logs.push({ timestamp: new Date().toISOString(), level, message }); }
 async function executeWorkflow(definition: WorkflowDefinition, inputs: Record<string, unknown>, logs: JobLog[]) {
@@ -161,18 +132,15 @@ async function executeWorkflow(definition: WorkflowDefinition, inputs: Record<st
   for (const node of topLevel) await runNode(node);
 }
 async function report(trigger: Trigger, status: 'success' | 'failed', logs: JobLog[], error?: string) {
-  const callbackUrl = new URL(trigger.callbackUrl);
-  if (!connection || (callbackUrl.protocol !== 'http:' && callbackUrl.protocol !== 'https:')) return;
+  if (!connection) return;
   try {
-    const response = await fetch(callbackUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-API-Key': connection.apiKey, 'X-Tenant-Id': ORGANIZATION_ID },
-      body: JSON.stringify({ jobId: trigger.jobId, workflowId: trigger.workflowId, status, logs, error, completedAt: new Date().toISOString(), apiKey: connection.apiKey }),
+    const callback = callbackRequest(connection.serverUrl, trigger, connection.legacy ? connection.apiKey : undefined);
+    const response = await fetch(callback.url, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000), headers: callback.headers,
+      body: JSON.stringify({ jobId: trigger.jobId, workflowId: trigger.workflowId, status, logs, error, completedAt: new Date().toISOString(), ...(callback.token ? { callbackApiKey: callback.token } : {}) }),
     });
-    if (!response.ok) console.error(`Runway rejected the ${status} callback for job ${trigger.jobId}: HTTP ${response.status}.`);
-  } catch (reason) {
-    console.error(`Robot could not report ${status} for job ${trigger.jobId}:`, reason);
-  }
+    if (!response.ok) console.error(`Runway rejected the callback: HTTP ${response.status}.`);
+  } catch { console.error('Robot could not report the job result to Runway.'); }
 }
 async function drainQueue() {
   if (activeJob || !connection) return;
@@ -203,21 +171,16 @@ async function drainQueue() {
 function startListener(): Promise<void> {
   if (listener?.listening) return Promise.resolve();
   if (listener) throw new Error(`Robot listener is starting on port ${LISTENER_PORT}.`);
-  listener = http.createServer(async (request, response) => {
-    if (request.method === 'GET' && request.url === '/health') return send(response, 200, { ok: true, connected: !!connection, activeJob, queued: queue.length });
-    if (request.method !== 'POST' || request.url !== '/api/robot/jobs') return send(response, 404, { ok: false, error: 'Not found.' });
-    if (!connection || request.headers['x-api-key'] !== connection.apiKey) return send(response, 401, { ok: false, error: 'Unauthorized.' });
-    try {
-      const trigger = JSON.parse(await readRequest(request)) as Trigger;
-      if (!trigger.jobId || !trigger.callbackUrl || (!trigger.definition && !trigger.workflow)) return send(response, 400, { ok: false, error: 'jobId, callbackUrl, and workflow are required.' });
-      queue.push(trigger);
-      send(response, 202, { ok: true, jobId: trigger.jobId, status: 'queued' });
+  listener = http.createServer(jobHandler(
+    () => connection && (connection.legacy || pairing.snapshot().state === 'connected') ? connection : null,
+    (trigger) => {
+      if (queue.length >= 100) return false;
+      queue.push(trigger as Trigger);
       refreshTray();
       void drainQueue();
-    } catch {
-      send(response, 400, { ok: false, error: 'Invalid job JSON.' });
-    }
-  });
+      return true;
+    },
+  ));
   return new Promise((resolve, reject) => {
     const server = listener!;
     const fail = (error: Error) => { listener = null; reject(new Error(`Robot could not start its listener on port ${LISTENER_PORT}: ${error.message}`)); };
@@ -238,25 +201,62 @@ function refreshTray() {
 }
 function showConnectionWindow() {
   if (!connectionWindow) {
-    connectionWindow = new BrowserWindow({ width: 540, height: 650, resizable: false, title: 'Runway Robot', icon: logoPath(), webPreferences: { preload: path.join(__dirname, 'preload.mjs'), contextIsolation: true, nodeIntegration: false } });
+    connectionWindow = new BrowserWindow({ width: 560, height: 860, minHeight: 650, resizable: true, title: 'Runway Robot', icon: logoPath(), webPreferences: { preload: path.join(__dirname, 'preload.mjs'), contextIsolation: true, nodeIntegration: false } });
+    connectionWindow.on('closed', () => { connectionWindow = null; });
+    connectionWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    connectionWindow.webContents.on('will-navigate', (event) => event.preventDefault());
     connectionWindow.on('close', (event) => { if (!isQuitting && connection) { event.preventDefault(); connectionWindow?.hide(); } });
   }
   connectionWindow.loadFile(path.join(APP_ROOT, app.isPackaged ? 'dist' : 'public', 'connect.html'));
   connectionWindow.show();
   connectionWindow.focus();
 }
-app.whenReady().then(async () => {
-  tray = new Tray(nativeImage.createFromPath(logoPath()));
-  refreshTray();
-  ipcMain.handle('robot:status', () => ({ connected: !!connection, serverUrl: readSettings().serverUrl, port: LISTENER_PORT, deviceName: hostname() }));
-  ipcMain.handle('robot:connect', async (_event, serverUrl: string) => {
-    try { await connectToRunway(serverUrl); return { ok: true }; }
-    catch (reason) { return { ok: false, message: reason instanceof Error ? reason.message : 'Could not connect Robot.' }; }
+// One process owns the listener, pairing attempt and credential store.
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', (_event, argv) => {
+    if (!pairing) return;
+    showConnectionWindow();
+    const requested = argv.find((arg) => arg.startsWith('--pair-server='))?.slice('--pair-server='.length);
+    if (requested) void connectToRunway(requested).catch(() => notifyStatus(pairing.snapshot()));
   });
-  const savedUrl = readSettings().serverUrl;
-  if (savedUrl) {
-    try { await connectToRunway(savedUrl); } catch { showConnectionWindow(); }
-  } else showConnectionWindow();
-});
+  app.whenReady().then(async () => {
+    pairing = new PairingClient({
+      load: (server) => privateStore().load(server), save: (server, record) => privateStore().save(server, record),
+      deviceName: stableDeviceName, listenerUrl,
+      ready: async (serverUrl, apiKey, deviceName) => {
+        await startListener();
+        connection = { serverUrl, apiKey, deviceName };
+        saveSettings({ ...readSettings(), serverUrl, registeredServerUrl: serverUrl, registrationProtocol: 'device-code-v1' });
+      }, changed: notifyStatus,
+    });
+    tray = new Tray(nativeImage.createFromPath(logoPath()));
+    refreshTray();
+    function trusted(event: Electron.IpcMainInvokeEvent) {
+      if (event.sender !== connectionWindow?.webContents || event.senderFrame !== connectionWindow.webContents.mainFrame) throw new Error('Untrusted connection window.');
+    }
+    ipcMain.handle('robot:status', (event) => {
+      trusted(event);
+      return connection?.legacy ? { state: 'connected', serverUrl: connection.serverUrl, deviceName: connection.deviceName } : { ...pairing.snapshot(), serverUrl: pairing.snapshot().serverUrl || readSettings().serverUrl };
+    });
+    ipcMain.handle('robot:connect', async (event, serverUrl: string) => {
+      trusted(event);
+      if (typeof serverUrl !== 'string' || serverUrl.length > 2048) return { ok: false, message: 'Enter a valid Runway address.' };
+      try { await connectToRunway(serverUrl); return { ok: true }; }
+      catch { return { ok: false, message: pairing.snapshot().message || 'Could not connect Robot. Use HTTPS, check secure storage and the Robot listener port.' }; }
+    });
+    tickTimer = setInterval(() => { void pairing.tick(); }, 1000);
+    heartbeatTimer = setInterval(() => {
+      if (connection?.legacy) {
+        void postJson(connection.serverUrl, '/api/license/heartbeat', { organizationId: ORGANIZATION_ID, clientType: CLIENT_TYPE, deviceName: connection.deviceName, listenerUrl: listenerUrl() }, connection.apiKey).catch(() => notifyStatus({ state: 'error', message: 'Could not renew the existing Robot connection.' }));
+      } else void pairing.heartbeat();
+    }, 60_000);
+    const requested = process.argv.find((arg) => arg.startsWith('--pair-server='))?.slice('--pair-server='.length);
+    const savedUrl = requested || readSettings().serverUrl;
+    showConnectionWindow();
+    if (savedUrl) { try { await connectToRunway(savedUrl); } catch { notifyStatus(pairing.snapshot()); } }
+  });
+}
 app.on('window-all-closed', () => { if (isQuitting) app.quit(); });
-app.on('before-quit', () => { isQuitting = true; listener?.close(); });
+app.on('before-quit', () => { isQuitting = true; clearInterval(tickTimer); clearInterval(heartbeatTimer); pairing?.stop(); listener?.close(); });

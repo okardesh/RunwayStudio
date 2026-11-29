@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 
 contextBridge.exposeInMainWorld('electronAPI', {
   platform: process.platform,
+  openRobotPairing: (serverUrl: string) => ipcRenderer.invoke('runway:open-robot-pairing', serverUrl) as Promise<{ ok: boolean; message?: string }>,
   executeActivity: (id: string, props: Record<string, unknown>) =>
     ipcRenderer.invoke('automation:execute', id, props),
   getOpenWindows: () =>
