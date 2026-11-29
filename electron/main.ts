@@ -3,7 +3,8 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import fs from 'node:fs'
-import { execFile } from 'node:child_process'
+import { robotLaunchCommand } from './robotLauncher.js'
+import { spawn, execFile } from 'node:child_process'
 import { executeActivity } from './automation/index.js'
 import { pickDesktopElement } from './automation/picker.js'
 
@@ -83,6 +84,21 @@ app.on('activate', () => {
 })
 
 app.whenReady().then(() => {
+  ipcMain.handle('runway:open-robot-pairing', async (event, serverUrl: string) => {
+    if (event.sender !== win?.webContents || event.senderFrame !== win.webContents.mainFrame) throw new Error('Untrusted Studio window.');
+    if (typeof serverUrl !== 'string' || serverUrl.length > 2048) return { ok: false, message: 'Enter a valid Runway server address.' };
+    try {
+      const command = robotLaunchCommand(serverUrl, app.isPackaged, process.execPath, APP_ROOT);
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(command.executable, command.args, { detached: true, stdio: 'ignore', shell: false });
+        child.once('error', reject);
+        child.once('spawn', () => { child.unref(); resolve(); });
+      });
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : 'Could not open Robot. Start Robot from the Runway menu.' };
+    }
+  });
   ipcMain.handle('runway:get-api-key', (_event, serverUrl: string) => {
     if (!safeStorage.isEncryptionAvailable()) return null;
     const encrypted = readCredentials()[serverUrl];

@@ -1,0 +1,32 @@
+name: Robot pairing
+on:
+  pull_request:
+  push:
+    branches: ['codex/robot-pairing']
+permissions:
+  contents: read
+jobs:
+  client:
+    name: Studio and Robot (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm --prefix Robot ci
+      - run: npm run build
+      - run: npm --prefix Robot run build
+      - run: npm test
+      - run: node --test tests/*.test.cjs
+      - run: npm run lint:ratchet
+      - name: Windows OS credential encryption smoke
+        if: runner.os == 'Windows'
+        run: npx --no-install electron tests/credential-smoke.cjs

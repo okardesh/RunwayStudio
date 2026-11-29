@@ -1,0 +1,34 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { JSDOM } = require('jsdom');
+const path = require('node:path');
+
+test('code display, countdown, errors and connected state never display private credentials', async (t) => {
+  const dom = new JSDOM(fs.readFileSync(path.join(__dirname, '../Robot/public/connect.html'), 'utf8'), { runScripts: 'outside-only', url: 'file:///robot/connect.html' });
+  t.after(() => dom.window.close());
+  const { window } = dom;
+  let update;
+  let attempts = 0;
+  window.robotAPI = { status: async () => ({ state: 'idle', serverUrl: 'https://runway.test' }), onStatus: cb => { update = cb; }, connect: async () => { attempts++; return { ok: true }; } };
+  window.eval(fs.readFileSync(path.join(__dirname, '../Robot/public/connect.js'), 'utf8'));
+  await new Promise(resolve => setImmediate(resolve));
+  update({ state: 'waiting', code: 'ABCD-EFGH', expiresAt: Date.now() + 60_000, deviceName: 'robot-1', listenerUrl: '<script>bad()</script>', claimToken: 'private-proof', apiKey: 'private-key' });
+  const doc = window.document;
+  assert.equal(doc.querySelector('#code').textContent, 'ABCD-EFGH');
+  assert.equal(doc.querySelector('#pairing').hidden, false);
+  assert(doc.querySelector('#expiry').textContent.includes('Code expires in'));
+  assert.equal(doc.querySelector('#connect').disabled, true);
+  assert.equal(doc.querySelector('#listener script'), null);
+  assert(!doc.body.textContent.includes('private-'));
+  update({ state: 'error', message: 'Code expired.' });
+  assert.equal(doc.querySelector('#pairing').hidden, true);
+  assert.equal(doc.querySelector('#connect').disabled, false);
+  assert.equal(doc.querySelector('#message').textContent, 'Code expired.');
+  doc.querySelector('#connection-form').dispatchEvent(new window.Event('submit', { cancelable: true }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(attempts, 1);
+  update({ state: 'connected' });
+  assert.equal(doc.querySelector('#code').textContent, '');
+  assert.equal(doc.querySelector('#connect').textContent, 'Robot connected');
+});
